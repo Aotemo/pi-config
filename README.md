@@ -31,13 +31,13 @@ bash install.sh
 ## 内容
 
 - `extensions/`：`pi-right-pane`、`pi-diff`、`pi-tree-files`、`subagent`、`pi-subagent-viewer` 和 `pi-skins`；`install.sh` 另从 npm 装入 `@estebanforge/pi-antigravity-bridge@1.19.1`。
-- `skills/`：`create-note`、`grilling`、`grill-with-docs` 及 6 个 Paseo skills；`skin-designer` 随 `pi-skins` 一起加载。
+- `skills/`：`grilling`、`grill-with-docs` 及 6 个 Paseo skills；`skin-designer` 随 `pi-skins` 一起加载。
 - `agents/`：`subagent` 使用的 `scout`、`planner`、`worker`、`reviewer`。
 - `config/pi-skins.json`：自定义 `dracula-cool` 皮肤。现有设备可以自行合并所需配置。
 
-`create-note` 需要 Python 3，并在启动 Pi 前设置 `PI_NOTE_ROOT` 为 `21_八股` 的上级目录（例如 `export PI_NOTE_ROOT="$HOME/path/to/vault/20_Note"`）。仓库不含笔记。 `grill-with-docs` 是仅手动调用的 skill；它还引用未安装的 [domain-modeling](https://github.com/mattpocock/skills/tree/main/skills/engineering/domain-modeling)。Paseo skills 需要另行安装 [Paseo](https://paseo.sh/) 并连接相应工具。
+`grill-with-docs` 是仅手动调用的 skill；它还引用未安装的 [domain-modeling](https://github.com/mattpocock/skills/tree/main/skills/engineering/domain-modeling)。Paseo skills 需要另行安装 [Paseo](https://paseo.sh/) 并连接相应工具。
 
-仓库不包含凭据、个人 MCP/模型配置、设备 ID、会话、缓存、构建产物或 `node_modules`。
+仓库不包含笔记、凭据、个人 MCP/模型配置、设备 ID、会话、缓存、构建产物或 `node_modules`。
 
 ## 第三方来源
 
