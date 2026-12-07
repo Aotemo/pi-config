@@ -1,0 +1,26 @@
+{
+  "name": "pi-skins",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Skins for pi: 2 palettes, skinned tool rows, a shimmering spinner, one status line with turn stats and model speed, and Mermaid fences.",
+  "keywords": ["pi-package", "theme", "skin"],
+  "pi": {
+    "extensions": ["./index.ts"],
+    "skills": ["./skills"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  }
+}

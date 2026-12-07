@@ -1,0 +1,22 @@
+{
+  "name": "pi-diff",
+  "private": true,
+  "dependencies": {
+    "diff": "8.0.4",
+    "pi-right-pane": "file:../pi-right-pane"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
+    "@types/node": "22.19.19",
+    "typescript": "7.0.2"
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  }
+}

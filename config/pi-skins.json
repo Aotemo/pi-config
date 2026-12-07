@@ -1,0 +1,52 @@
+{
+  "prefs": {
+    "skin": "dracula-cool",
+    "icons": "unicode",
+    "spinner": true,
+    "status": true,
+    "speed": true,
+    "theme": true,
+    "charts": true,
+    "previousTheme": "system"
+  },
+  "custom": {
+    "dracula-cool": {
+      "name": "dracula-cool",
+      "label": "Dracula Cool",
+      "base": "dracula",
+      "palette": {
+        "run": "#7ce0d3",
+        "warn": "#ffb86c",
+        "read": "#8be9fd",
+        "write": "#ffb86c",
+        "search": "#bd93f9",
+        "web": "#ff79c6",
+        "mcp": "#50fa7b",
+        "other": "#f8f8f2",
+        "user": "#bd93f9",
+        "fg": "#f8f8f2",
+        "muted": "#8b8fb5",
+        "surface": "#2b2d3a",
+        "zebra": "#2a2c37",
+        "ok": "#50fa7b",
+        "err": "#ff5555",
+        "border": "#bd93f9",
+        "think": "#bd93f9"
+      },
+      "spinner": [
+        "Brooding",
+        "Haunting",
+        "Conjuring",
+        "Lurking",
+        "Scheming",
+        "Unliving"
+      ],
+      "done": [
+        "Risen",
+        "Conjured",
+        "Bitten",
+        "Vanquished"
+      ]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "pi-right-pane",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": { "extensions": ["./index.js"] },
+  "exports": {
+    ".": {
+      "types": "./dist/src/registry.d.ts",
+      "import": "./dist/src/registry.js"
+    }
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
+    "@types/node": "22.19.19",
+    "typescript": "7.0.2"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node --test dist/test/*.test.js"
+  }
+}

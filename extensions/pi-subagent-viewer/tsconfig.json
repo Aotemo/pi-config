@@ -1,0 +1,4 @@
+{
+  "extends": "../subagent/tsconfig.json",
+  "include": ["*.ts"]
+}
