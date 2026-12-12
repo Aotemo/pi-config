@@ -31,6 +31,7 @@ bash install.sh
 ## 内容
 
 - `extensions/`：`pi-right-pane`、`pi-diff`、`pi-tree-files`、`subagent`、`pi-subagent-viewer` 和 `pi-skins`；`install.sh` 另从 npm 装入 `@estebanforge/pi-antigravity-bridge@1.19.1`。
+- [`pi-clipboard-images`](extensions/pi-clipboard-images/README.md) 仅在 Windows 上启用。粘贴截图后按 `Alt+I` 预览，或在全屏模式下点击输入框上方的图片编号。
 - `skills/`：`grilling`、`grill-with-docs` 及 6 个 Paseo skills；`skin-designer` 随 `pi-skins` 一起加载。
 - `agents/`：`subagent` 使用的 `scout`、`planner`、`worker`、`reviewer`。
 - `config/pi-skins.json`：自定义 `dracula-cool` 皮肤。现有设备可以自行合并所需配置。
