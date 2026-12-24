@@ -25,7 +25,7 @@
 
 默认检测外层终端名称 `xterm-ghostty` / `xterm-kitty` 和 tmux 的 `client_termfeatures` 中的 `sixel`，按分屏坐标、状态栏位置裁剪图层。同一 tmux 会话连接多个客户端时，只有所有客户端都显示同一窗口，且终端类型、功能列表、行列数和字符格像素尺寸一致时才启用像素预览。条件不满足、窗口大于客户端、处于复制模式或无法确定位置时使用 ANSI。工具栏 `[Kitty]` 或 `[Sixel]` 表示已选择该协议，不代表终端已确认显示。按 `k` 切换 ANSI。`PI_BRIDGE_KITTY` 和 `PI_BRIDGE_SIXEL` 设为 `0` 禁用、`1` 强制选择对应协议，仍需满足透传和定位条件。`PI_IMAGE_PROTOCOL=none` 优先禁用。
 
-Sixel 用于缩略图、展开预览及编辑器，预览量化至 256 色，不改变保存的 PNG。超过渲染预算时回退到 ANSI。tmux 使用客户端报告的字符格像素尺寸；如果图像过小或越界，可在当前窗格用 `tmux set-option -p @pi-bridge-sixel-cell 9x17` 指定实测字符格宽高（示例值），用 `tmux set-option -pu @pi-bridge-sixel-cell` 恢复自动检测。启动时指定的 `PI_BRIDGE_SIXEL_CELL=9x18 pi` 优先。如果终端还会对 Sixel 重采样，可另用 `tmux set-option -p @pi-bridge-sixel-grid 10x20` 指定缩略图和编辑器每个字符格对应的 Sixel 输入像素数（示例值），不改变布局，展开预览不使用该补偿。用 `tmux set-option -pu @pi-bridge-sixel-grid` 取消该补偿。没有 tmux 时可自动识别本地 `WT_SESSION`，直连 SSH 不传递该变量时可用 `PI_BRIDGE_SIXEL=1 pi`。
+Sixel 用于缩略图、展开预览及编辑器，预览量化至 256 色，不改变保存的 PNG。超过渲染预算时回退到 ANSI。tmux 使用客户端报告的字符格像素尺寸；如果图像过小或越界，可在当前窗格用 `tmux set-option -p @pi-bridge-sixel-cell 9x17` 指定实测字符格宽高（示例值），用 `tmux set-option -pu @pi-bridge-sixel-cell` 恢复自动检测。启动时指定的 `PI_BRIDGE_SIXEL_CELL=9x18 pi` 优先。如果终端还会对 Sixel 重采样，可另用 `tmux set-option -p @pi-bridge-sixel-grid 10x20` 指定缩略图和编辑器每个字符格对应的 Sixel 输入像素数（示例值），不改变布局，展开预览不使用该补偿。用 `tmux set-option -pu @pi-bridge-sixel-grid` 取消该补偿。没有 tmux 时可自动识别本地 `WT_SESSION` 或查询终端 DA1 是否包含 Sixel 属性；直连 SSH 无法自动识别时仍可用 `PI_BRIDGE_SIXEL=1 pi` 强制启用。
 
 ### 外部查看器与回退
 

@@ -113,12 +113,16 @@ export class PixelLayer {
 	private available?: "Kitty" | "Sixel";
 	private revision?: symbol;
 	private placement?: string;
+	private stopProbe?: () => void;
 
 	// All thumbnails share the first layer's tmux probe, but own separate image IDs.
 	constructor(private readonly tui: TUI, private readonly parent?: PixelLayer) {
 		if (parent || process.env.PI_IMAGE_PROTOCOL === "none") return;
 		if (!process.env.TMUX) {
 			this.available = protocol(getCapabilities().images === "kitty", !!process.env.WT_SESSION || /sixel/i.test(process.env.TERM ?? ""));
+			// Direct SSH does not forward WT_SESSION or tmux client_termfeatures. DA1
+			// attribute 4 identifies terminals whose Sixel renderer we can use.
+			if (!this.available && process.env.PI_BRIDGE_SIXEL !== "0") this.probeSixel();
 			return;
 		}
 		if (!this.pane || !/^%\d+$/.test(this.pane)) return;
@@ -141,6 +145,43 @@ export class PixelLayer {
 		if (!this.available) { this.probe(); return; }
 		this.selected = !this.selected;
 		if (!this.selected) this.clear();
+	}
+
+	private probeSixel(): void {
+		let active = true;
+		let sent = false;
+		let startTimer: NodeJS.Timeout | undefined;
+		let replyTimer: NodeJS.Timeout | undefined;
+		let unsubscribe: (() => void) | undefined;
+		const stop = () => {
+			if (!active) return;
+			active = false;
+			if (startTimer) clearTimeout(startTimer);
+			if (replyTimer) clearTimeout(replyTimer);
+			unsubscribe?.();
+			if (this.stopProbe === stop) this.stopProbe = undefined;
+		};
+		unsubscribe = this.tui.addInputListener((data) => {
+			if (!active || !sent) return;
+			const match = /^\x1b\[\?([\d;]*)c$/.exec(data);
+			if (!match) return;
+			stop();
+			if (match[1].split(";").includes("4")) {
+				this.available = "Sixel";
+				this.tui.terminal.write("\x1b[16t");
+				this.tui.requestRender();
+			}
+			return { consume: true };
+		});
+		this.stopProbe = stop;
+		startTimer = setTimeout(() => {
+			if (!active) return;
+			sent = true;
+			this.tui.terminal.write("\x1b[c");
+			replyTimer = setTimeout(stop, 800);
+			replyTimer.unref();
+		}, 150);
+		startTimer.unref();
 	}
 
 	private probe(): void {
@@ -263,6 +304,7 @@ export class PixelLayer {
 
 	dispose(): void {
 		this.disposed = true;
+		this.stopProbe?.();
 		clearInterval(this.watch);
 		this.clear();
 	}
