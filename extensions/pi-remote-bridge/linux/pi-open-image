@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Ask the paired Mac to show a previously shared image, never a remote path."""
+"""Ask the paired desktop to show a previously shared image, never a remote path."""
 
 import hashlib
 import hmac
@@ -10,9 +10,11 @@ import stat
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pi_bridge
+
 UID = os.getuid()
 ROOT = Path(f'/tmp/pi-clipboard-{UID}')
-TOKEN = Path.home() / '.config/pi-clipboard/token'
 LIMIT = 32 * 1024 * 1024
 
 
@@ -31,10 +33,8 @@ def open_preview(path):
         image = stream.read(LIMIT + 1)
         if len(image) != info.st_size:
             return False
-    key = bytes.fromhex(TOKEN.read_text('ascii').strip())
-    if len(key) != 32:
-        return False
-    with socket.create_connection(('127.0.0.1', 18944), timeout=4) as sock, sock.makefile('rb') as stream:
+    address, key = pi_bridge.endpoint()
+    with socket.create_connection(address, timeout=4) as sock, sock.makefile('rb') as stream:
         nonce = stream.read(32)
         if len(nonce) != 32:
             return False

@@ -35,18 +35,7 @@ if [[ $host == --update ]]; then
 else
 # Pair over an authenticated SSH session. Never expose the key in process arguments.
 openssl rand 32 > "$work/peer.key"
-hexdump -v -e '1/1 "%02x"' "$work/peer.key" | ssh -T -o ClearAllForwardings=yes "$host" '
-    set -eu
-    umask 077
-    test -x "$HOME/.local/bin/pi-fetch-image"
-    dir="$HOME/.config/pi-clipboard"
-    mkdir -p "$dir"
-    chmod 700 "$dir"
-    tmp=$(mktemp "$dir/token.XXXXXXXX")
-    cat > "$tmp"
-    test "$(wc -c < "$tmp")" -eq 64
-    mv -f "$tmp" "$dir/token"
-'
+hexdump -v -e '1/1 "%02x"' "$work/peer.key" | ssh -T -o ClearAllForwardings=yes "$host" '~/.local/bin/pi_bridge.py --pair'
 mv "$work/peer.key" "$base/peers/$host.key"
 fi
 launchctl bootout "$domain/$label" 2>/dev/null || true
@@ -56,5 +45,5 @@ launchctl bootstrap "$domain" "$plist"
 if [[ $host == --update ]]; then
     echo 'Pi Clipboard updated. Existing pairings retained. Paste a new image to preview it.'
 else
-    echo "Paired $host. See README.md to start a single dedicated tunnel; do not add forwarding to every login."
+    echo "Paired $host. Reconnect using the configured SSH alias."
 fi

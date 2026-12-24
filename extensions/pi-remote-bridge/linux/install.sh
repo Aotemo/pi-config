@@ -8,6 +8,7 @@ systemctl --user show-environment >/dev/null
 config="$HOME/.config"
 units="$config/systemd/user"
 mkdir -p "$config/pi-preview" "$config/pi-remote-bridge" "$units" "$config/user-tmpfiles.d"
+install -Dm700 pi_bridge.py "$HOME/.local/bin/pi_bridge.py"
 install -Dm700 pi-fetch-image "$HOME/.local/bin/pi-fetch-image"
 install -Dm700 pi-open-image "$HOME/.local/bin/pi-open-image"
 install -Dm700 preview.py "$HOME/.local/lib/pi-preview/preview.py"
@@ -24,4 +25,4 @@ systemctl --user daemon-reload
 systemctl --user enable pi-preview.service pi-clipboard-clean.timer
 systemctl --user restart pi-preview.service pi-clipboard-clean.timer
 touch "$config/pi-remote-bridge/enabled"
-echo 'Bridge enabled. Pair your Mac and run /reload in Pi.'
+echo 'Bridge enabled. Configure SSH, pair your desktop and run /reload in Pi.'

@@ -235,10 +235,15 @@ export class ImageDocument {
 		this.frame = previous;
 	}
 
+	// Callers own the WASM allocation and release it after encoding.
+	bitmap(): PhotonImage {
+		return new PhotonImage(this.frame.pixels, this.width, this.height);
+	}
+
 	encodePng(maxWidth = this.width, maxHeight = this.height): Uint8Array {
-		const { width, height, pixels } = this.frame;
+		const { width, height } = this.frame;
 		const scale = Math.min(1, maxWidth / width, maxHeight / height);
-		const image = new PhotonImage(pixels, width, height);
+		const image = this.bitmap();
 		let scaled: PhotonImage | undefined;
 		let png: Uint8Array;
 		try {

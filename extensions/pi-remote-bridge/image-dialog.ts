@@ -4,7 +4,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type { Picture } from "./editor.ts";
 import { ImageDocument } from "./image-document.ts";
-import { KittyLayer } from "./kitty-layer.ts";
+import { PixelLayer } from "./kitty-layer.ts";
 
 type Saved = (picture: Picture, path: string) => void;
 type Point = [number, number];
@@ -55,9 +55,9 @@ export class Viewport {
 
 	constructor(readonly doc: ImageDocument) {}
 
-	resize(width: number, rows: number, top: number) {
+	resize(width: number, rows: number, top: number, cell?: PixelLayer["cell"]) {
 		const { widthPx, heightPx } = getCellDimensions();
-		const aspect = 2 * widthPx / heightPx;
+		const aspect = cell ? 2 * cell.width / cell.height : 2 * widthPx / heightPx;
 		if (this.width === width && this.height === rows * 2 && this.top === top && this.aspect === aspect) return false;
 		this.width = width;
 		this.height = rows * 2;
@@ -161,6 +161,11 @@ export class Viewport {
 	}
 }
 
+export function pixelBackdrop(width: number) {
+	// Blank Braille cells keep a measurable placement anchor without painting a background.
+	return `\x1b[0m${"\u2800".repeat(width)}`;
+}
+
 // Redraw only marked rows, restoring both colors after each high-contrast marker.
 function preview(lines: string[], tool: Tool, points: Point[], cursor?: Point) {
 	const marks = new Map<number, Set<number>>();
@@ -199,7 +204,7 @@ function preview(lines: string[], tool: Tool, points: Point[], cursor?: Point) {
 
 class ImageDialog {
 	focused = true;
-	private readonly kitty: KittyLayer;
+	private readonly graphics: PixelLayer;
 	private view: Viewport;
 	private tool: Tool = "pan";
 	private color = 0;
@@ -220,7 +225,7 @@ class ImageDialog {
 		cancel: KeyId[], confirm: KeyId[],
 	) {
 		this.view = new Viewport(doc);
-		this.kitty = new KittyLayer(tui);
+		this.graphics = new PixelLayer(tui);
 		for (const action of actions) {
 			const name = action.replace(/[A-Z]/g, s => `_${s}`).toUpperCase();
 			const override = process.env[`PI_IMAGE_KEY_${name}`]?.trim();
@@ -237,7 +242,7 @@ class ImageDialog {
 		if (this.disposed) return;
 		this.disposed = true;
 		process.off("exit", this.dispose);
-		this.kitty.dispose();
+		this.graphics.dispose();
 		if (this.tui.mode === "regular") {
 			this.tui.terminal.write("\x1b[?1006l\x1b[?1002l");
 		}
@@ -286,9 +291,9 @@ class ImageDialog {
 			return;
 		}
 		if (action === "kitty") {
-			const enabled = this.kitty.enabled;
-			this.kitty.toggle();
-			if (!enabled && !this.kitty.enabled) this.status = "Kitty 不可用，使用 ANSI";
+			const enabled = this.graphics.enabled;
+			this.graphics.toggle();
+			if (!enabled && !this.graphics.enabled) this.status = this.graphics.fallback;
 			return;
 		}
 		if (action === "mark" && this.cursor) {
@@ -440,7 +445,8 @@ class ImageDialog {
 		add("external", "外部打开");
 		add("close", "关闭");
 		// Keep the same width in both modes so toggling never resets zoom or pan.
-		add("kitty", this.kitty.enabled ? "[Kitty]/ANSI" : "Kitty/[ANSI]", true);
+		const protocol = this.graphics.label;
+		add("kitty", this.graphics.enabled ? `[${protocol}]/ANSI` : `${protocol}/[ANSI]`, true);
 		if (this.pending) {
 			// Keep the canvas in place so cancelling the prompt preserves zoom and pan.
 			const toolbarRows = lines.length;
@@ -453,25 +459,26 @@ class ImageDialog {
 		}
 		const height = rows - lines.length - 2;
 		if (height < 1 || width < 20) {
-			this.kitty.hide();
+			this.graphics.hide();
 			this.buttons = [];
 			return [truncateToWidth(`请放大终端 ${key("close")} 退出`, width)];
 		}
-		if (v.resize(width, height, lines.length + 1)) {
+		if (v.resize(width, height, lines.length + 1, this.graphics.cell)) {
 			this.points = [];
 			if (this.cursor) this.cursor = [Math.floor(width / 2), Math.floor(height / 2)];
 		}
 		const label = this.pictures[this.index].label.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "");
 		const title = `${this.index + 1}/${this.pictures.length}  ${label}  ${v.doc.width}×${v.doc.height}  适应×${v.zoom.toFixed(2)}`;
 		lines.push(this.theme.fg(v.doc.dirty ? "warning" : "muted", (v.doc.dirty ? "未保存  " : "") + title));
-		const image = [...v.render()];
 		const cursor = this.keyboardCursor ? this.cursor : undefined;
 		const editing = this.tool !== "pan" && (this.points.length > 0 || cursor !== undefined);
+		const pixels = this.graphics.enabled && this.focused && !editing;
+		const image = pixels ? Array<string>(height).fill(pixelBackdrop(width)) : [...v.render()];
 		if (editing) preview(image, this.tool, this.points, cursor);
-		if (this.kitty.enabled && this.focused && !editing) this.kitty.draw(v.doc, v.cellBounds());
-		else this.kitty.hide();
+		if (pixels) this.graphics.draw(v.doc, v.cellBounds());
+		else this.graphics.hide();
 		const hint = this.tool === "pan" ? "滚轮缩放，拖动或方向键平移" : `拖动${tools[this.tool]}，或方向键定位、${key("mark")} 开始/结束`;
-		const mode = editing && this.kitty.enabled ? "临时使用 ANSI  " : "";
+		const mode = editing && this.graphics.enabled ? "临时使用 ANSI  " : "";
 		const footer = this.pending ? "尚未保存，确定放弃修改？" : this.status || `${mode}${hint}  ${key("close")} 取消/退出`;
 		return [...lines.map(line => truncateToWidth(line, width)), ...image, truncateToWidth(this.theme.fg("muted", footer), width)];
 	}

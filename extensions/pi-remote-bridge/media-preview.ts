@@ -89,7 +89,7 @@ export function registerMediaPreview(pi: ExtensionAPI, uid: number) {
 			return;
 		}
 		const id = randomUUID();
-		if (source === "clipboard") ctx.ui.notify("无法在 Mac 上打开预览，请点击浏览器链接。", "warning");
+		if (source === "clipboard") ctx.ui.notify("无法在剪贴板所在电脑上打开预览，请点击浏览器链接。", "warning");
 		previews.set(id, links);
 		pi.appendEntry(entryType, id);
 	}

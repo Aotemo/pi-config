@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstatSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -7,7 +7,7 @@ import { getKeybindings, isKeyRelease, isKeyRepeat, type Keybinding } from "@ear
 import { type ClipboardReferences, remoteImagePattern } from "./editor.ts";
 
 export const pasteHelper = join(homedir(), ".local/bin/pi-fetch-image");
-const token = join(homedir(), ".config/pi-clipboard/token");
+const tokenDir = join(homedir(), ".config/pi-clipboard");
 const pasteAction = "app.clipboard.pasteImage";
 const failures = new Map([
 	[2, "剪贴板中没有图片。"],
@@ -22,8 +22,11 @@ export function isRemoteSession(): boolean {
 
 export function hasClipboardToken(): boolean {
 	try {
-		const config = statSync(token);
-		return config.isFile() && config.size > 0;
+		return readdirSync(tokenDir).some((name) => {
+			if (!/^token(?:\.[A-Za-z0-9_-]{1,48})?$/.test(name)) return false;
+			const config = statSync(join(tokenDir, name));
+			return config.isFile() && config.size === 64;
+		});
 	} catch {
 		return false;
 	}

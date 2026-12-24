@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerClipboardImages } from "./clipboard-images.ts";
 import { ClipboardReferences } from "./editor.ts";
@@ -36,10 +38,14 @@ export default function remoteBridge(pi: ExtensionAPI) {
 				ctx.ui.notify("用法：/bridge status", "warning");
 				return;
 			}
+			const route = await promisify(execFile)(join(homedir(), ".local/bin/pi_bridge.py"), ["--status"], {
+				timeout: 4000, maxBuffer: 4096,
+			}).then(({ stdout }) => stdout.trim()).catch(() => "无法查询，请更新 Linux 端桥接脚本");
 			const status = [
-				"远程桥接已启用（未检查隧道或服务）",
+				"远程桥接已启用（未请求剪贴板内容）",
+				`剪贴板路由：${route}`,
 				`SSH/tmux：${isRemoteSession() ? "已检测到" : "未检测到，远程粘贴未启用"}`,
-				`剪贴板令牌：${hasClipboardToken() ? "已配置" : "缺失、为空或不可访问"}`,
+				`本机配对记录：${hasClipboardToken() ? "已配置" : "缺失、为空或不可访问"}`,
 				`pi-fetch-image：${executable(pasteHelper) ? "可执行" : "缺失或不可执行"}`,
 				`pi-open-image：${executable(openImageHelper) ? "可执行" : "缺失或不可执行"}`,
 				`preview.py：${executable(previewHelper) ? "可执行" : "缺失或不可执行"}`,
