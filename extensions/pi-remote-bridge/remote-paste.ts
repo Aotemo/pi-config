@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { lstatSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, isKeyRelease, isKeyRepeat, type Keybinding } from "@earendil-works/pi-tui";
+import { type ClipboardReferences, remoteImagePattern } from "./editor.ts";
 
 export const pasteHelper = join(homedir(), ".local/bin/pi-fetch-image");
 const token = join(homedir(), ".config/pi-clipboard/token");
@@ -29,11 +30,10 @@ export function hasClipboardToken(): boolean {
 }
 
 function validatedPath(stdout: string, uid: number): string | undefined {
-	const directory = `/tmp/pi-clipboard-${uid}`;
-	const path = new RegExp(`^(${directory}/[a-zA-Z0-9_-]+\\.png)\\n$`).exec(stdout)?.[1];
+	const path = new RegExp(`^(${remoteImagePattern(uid)})\\n$`).exec(stdout)?.[1];
 	if (!path) return;
 	try {
-		const dir = lstatSync(directory);
+		const dir = lstatSync(dirname(path));
 		if (!dir.isDirectory() || dir.uid !== uid || (dir.mode & 0o022) !== 0) return;
 		const file = lstatSync(path);
 		if (file.isFile() && file.uid === uid && file.size > 0) return path;
@@ -43,8 +43,15 @@ function validatedPath(stdout: string, uid: number): string | undefined {
 	}
 }
 
-export function registerRemotePaste(pi: ExtensionAPI, uid: number) {
+export function registerRemotePaste(pi: ExtensionAPI, uid: number, references: ClipboardReferences) {
 	let dispose: (() => void) | undefined;
+
+	// Another extension may own the editor and submit the pasted labels verbatim.
+	pi.on("input", (event) => {
+		if (event.source !== "interactive") return;
+		const text = references.expand(event.text);
+		if (text !== event.text) return { action: "transform", text, images: event.images };
+	});
 
 	pi.on("session_start", (_event, ctx) => {
 		dispose?.();
@@ -76,7 +83,8 @@ export function registerRemotePaste(pi: ExtensionAPI, uid: number) {
 						return;
 					}
 					const path = validatedPath(stdout, uid);
-					if (path) ctx.ui.pasteToEditor(` ${path} `);
+					// Bracketed paste bypasses the editor's insertTextAtCursor override.
+					if (path) ctx.ui.pasteToEditor(` ${references.collapse(path)} `);
 					else ctx.ui.notify("剪贴板服务返回的图片路径无效。", "error");
 				},
 			);

@@ -1,9 +1,3 @@
 # Pi 粘贴图片预览
 
-在 Windows 上，用 Pi 的图片粘贴快捷键（默认 `Alt+V` 或 `Ctrl+V`）粘贴截图。输入框里显示 `[图片1]` 等短标签，提交时还原为原来的临时文件路径。若已安装其他替换输入框的扩展，则保留其编辑器和原路径显示。
-
-- 全屏模式下，点击输入框上方的 `图片1`、`图片2` 等编号打开独立预览窗口。新版 Pi 默认使用全屏，也可用 `pi --tui-mode fullscreen` 启动。
-- 预览窗口右上角的「编辑」用画图打开原文件。保存时不要另存为其他路径；切回预览窗口后会重新读取已保存的图片。
-- 在普通模式或无法点击时，按 `Alt+I` 预览。可在启动 Pi 前通过 `PI_CLIPBOARD_IMAGES_SHORTCUT` 更改快捷键。
-
-仅识别 Pi 生成的 `pi-clipboard-<UUID>.*` 临时文件。安装或更新扩展后运行 `/reload`。
+此插件已并入 [pi-remote-bridge](../pi-remote-bridge/README.md)。使用仓库配置包时无需另行注册。如曾单独加载旧入口，请将路径换成 `extensions/pi-remote-bridge/index.ts`，然后 `/reload`。

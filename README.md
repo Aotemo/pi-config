@@ -31,8 +31,7 @@ bash install.sh
 ## 内容
 
 - `extensions/`：`pi-right-pane`、`pi-diff`、`pi-tree-files`、`subagent`、`pi-subagent-viewer` 和 `pi-skins`；`install.sh` 另从 npm 装入 `@estebanforge/pi-antigravity-bridge@1.19.1`。
-- [`pi-clipboard-images`](extensions/pi-clipboard-images/README.md) 仅在 Windows 上启用。粘贴截图后按 `Alt+I` 预览，或在全屏模式下点击输入框上方的图片编号。
-- [`pi-remote-bridge`](extensions/pi-remote-bridge/README.md) 可选：从 Mac 向 Linux Pi 粘贴截图、预览远程媒体，按服务器授权 60 分钟。需要单独安装两端服务。
+- [`pi-remote-bridge`](extensions/pi-remote-bridge/README.md) 已合并 `pi-clipboard-images`。Windows、macOS 和 Linux 桌面可用图片编号、`Alt+I` 和全屏点击预览。可选 Mac → Linux SSH 桥接需要单独安装两端服务，按服务器授权 60 分钟。
 - `skills/`：`grilling`、`grill-with-docs` 及 6 个 Paseo skills；`skin-designer` 随 `pi-skins` 一起加载。
 - `agents/`：`subagent` 使用的 `scout`、`planner`、`worker`、`reviewer`。
 - `config/pi-skins.json`：自定义 `dracula-cool` 皮肤。现有设备可以自行合并所需配置。

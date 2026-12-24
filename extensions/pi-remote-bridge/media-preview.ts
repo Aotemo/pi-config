@@ -69,14 +69,15 @@ export function registerMediaPreview(pi: ExtensionAPI) {
 		return new Text(lines.join("\n"), 1, 0);
 	});
 
-	async function preview(paths: string[], ctx: ExtensionContext, manual: boolean) {
+	async function preview(paths: string[], ctx: ExtensionContext, manual: boolean, signal = ctx.signal) {
 		let links: Map<string, string>;
 		try {
-			const { stdout } = await run(previewHelper, paths, { cwd: ctx.cwd, signal: ctx.signal, timeout: 10000 });
+			const { stdout } = await run(previewHelper, paths, { cwd: ctx.cwd, signal, timeout: 10000 });
+			if (signal?.aborted) return;
 			links = parseLinks(stdout);
 		} catch {
 			// Child-process errors may include stdout or stderr containing secrets.
-			if (!ctx.signal?.aborted) ctx.ui.notify("预览服务不可用，请稍后用 /preview 重试。", "warning");
+			if (!signal?.aborted) ctx.ui.notify("预览服务不可用，请稍后用 /preview 重试。", "warning");
 			return;
 		}
 		if (!links.size) {
@@ -107,4 +108,6 @@ export function registerMediaPreview(pi: ExtensionAPI) {
 			await preview([path], ctx, true);
 		},
 	});
+
+	return (ctx: ExtensionContext, path: string, signal: AbortSignal) => preview([path], ctx, true, signal);
 }

@@ -2,6 +2,8 @@ import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerClipboardImages } from "./clipboard-images.ts";
+import { ClipboardReferences } from "./editor.ts";
 import { previewHelper, registerMediaPreview } from "./media-preview.ts";
 import { hasClipboardToken, isRemoteSession, pasteHelper, registerRemotePaste } from "./remote-paste.ts";
 
@@ -15,11 +17,17 @@ function executable(path: string): boolean {
 }
 
 export default function remoteBridge(pi: ExtensionAPI) {
-	if (process.platform !== "linux" || !process.getuid) return;
-	if (!existsSync(join(homedir(), ".config/pi-remote-bridge/enabled"))) return;
+	const linux = process.platform === "linux";
+	const desktop = linux && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+	const uid = linux && existsSync(join(homedir(), ".config/pi-remote-bridge/enabled")) ? process.getuid?.() : undefined;
+	if (uid === undefined && !desktop && process.platform !== "win32" && process.platform !== "darwin") return;
 
-	registerRemotePaste(pi, process.getuid());
-	registerMediaPreview(pi);
+	const references = new ClipboardReferences(uid);
+	const previewRemote = uid === undefined ? undefined : registerMediaPreview(pi);
+	registerClipboardImages(pi, references, desktop && !isRemoteSession() ? undefined : previewRemote);
+	if (uid === undefined) return;
+
+	registerRemotePaste(pi, uid, references);
 	pi.registerCommand("bridge", {
 		description: "查看远程桥接本地配置：/bridge status",
 		async handler(args, ctx) {

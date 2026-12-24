@@ -5,17 +5,19 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Component, type KeyId, visibleWidth } from "@earendil-works/pi-tui";
-import { ClipboardEditor, ClipboardReferences, type Picture, temp } from "./editor.js";
+import { ClipboardEditor, type ClipboardReferences, type Picture, temp } from "./editor.ts";
 
 const execFileAsync = promisify(execFile);
 const previewScript = new URL("./preview.ps1", import.meta.url);
 const shortcut = (process.env.PI_CLIPBOARD_IMAGES_SHORTCUT?.trim() || "alt+i") as KeyId;
 type Hit = { row: number; start: number; end: number; picture: Picture };
 
-export default function clipboardImages(pi: ExtensionAPI): void {
-	if (process.platform !== "win32") return;
+export function registerClipboardImages(
+	pi: ExtensionAPI,
+	references: ClipboardReferences,
+	previewRemote?: (ctx: ExtensionContext, path: string, signal: AbortSignal) => Promise<void>,
+): void {
 	const lifetime = new AbortController();
-	const references = new ClipboardReferences();
 	let lastDraft: string | undefined;
 	let pictures: Picture[] = [];
 	let choosing = false;
@@ -38,8 +40,16 @@ export default function clipboardImages(pi: ExtensionAPI): void {
 			return;
 		}
 
-		const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+		if (previewRemote) return previewRemote(ctx, picture.path, lifetime.signal);
+
 		try {
+			if (process.platform !== "win32") {
+				const opener = process.platform === "darwin" ? "/usr/bin/open" : "xdg-open";
+				await execFileAsync(opener, [picture.path], { signal: lifetime.signal });
+				return;
+			}
+
+			const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 			const local = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
 			const alias = join(local, "Microsoft", "WindowsApps", "mspaint.exe");
 			const paint = await lstat(alias).then(() => alias, () => join(system, "mspaint.exe"));

@@ -19,7 +19,6 @@
       "./extensions/subagent/index.ts",
       "./extensions/pi-subagent-viewer/index.ts",
       "./extensions/pi-skins/index.ts",
-      "./extensions/pi-clipboard-images/index.ts",
       "./extensions/pi-remote-bridge/index.ts"
     ],
     "skills": [

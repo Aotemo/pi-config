@@ -29,6 +29,16 @@ grants = {}
 def allowed(path):
     if path.suffix.lower() not in TYPES:
         return False
+    # Only private clipboard uploads, never arbitrary files under /tmp.
+    if path.parent == Path(f'/tmp/pi-clipboard-{os.getuid()}'):
+        folder = path.parent.lstat()
+        info = path.lstat()
+        return (
+            re.fullmatch(r'tmp[a-zA-Z0-9_-]+\.png', path.name) is not None
+            and stat.S_ISDIR(folder.st_mode) and stat.S_IMODE(folder.st_mode) == 0o700
+            and stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+            and info.st_uid == folder.st_uid == os.getuid() and info.st_nlink == 1
+        )
     for line in CONFIG.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith('#'):

@@ -5,34 +5,41 @@ import type { EditorTheme, TUI } from "@earendil-works/pi-tui";
 
 export const temp = tmpdir();
 const tempPrefix = join(temp, "pi-clipboard-").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const imagePattern = new RegExp(
-	`${tempPrefix}([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(?:png|jpg|webp|gif))`,
-	"gi",
-);
+const nativePattern = `${tempPrefix}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(?:png|jpg|webp|gif)`;
 const referencePattern = /\[图片(\d+)\]/g;
 
 export type Picture = { path: string; label: string };
 
-export class ClipboardReferences {
-	private readonly byName = new Map<string, Picture>();
-	private readonly byId: Picture[] = [];
+export function remoteImagePattern(uid: number): string {
+	return `/tmp/pi-clipboard-${uid}/[a-zA-Z0-9_-]+\\.png`;
+}
 
-	private picture(name: string): Picture {
-		const key = name.toLowerCase();
-		const existing = this.byName.get(key);
+export class ClipboardReferences {
+	private readonly byPath = new Map<string, Picture>();
+	private readonly byId: Picture[] = [];
+	private readonly imagePattern: RegExp;
+
+	constructor(uid?: number) {
+		const pattern = uid === undefined ? nativePattern : `${nativePattern}|${remoteImagePattern(uid)}`;
+		this.imagePattern = new RegExp(pattern, process.platform === "win32" ? "gi" : "g");
+	}
+
+	private picture(path: string): Picture {
+		const key = this.imagePattern.ignoreCase ? path.toLowerCase() : path;
+		const existing = this.byPath.get(key);
 		if (existing) return existing;
-		const picture = { path: join(temp, `pi-clipboard-${name}`), label: `图片${this.byId.length + 1}` };
-		this.byName.set(key, picture);
+		const picture = { path, label: `图片${this.byId.length + 1}` };
+		this.byPath.set(key, picture);
 		this.byId.push(picture);
 		return picture;
 	}
 
 	list(draft: string): Picture[] {
-		return [...new Set(Array.from(draft.matchAll(imagePattern), (match) => this.picture(match[1]!)))];
+		return [...new Set(Array.from(this.expand(draft).matchAll(this.imagePattern), (match) => this.picture(match[0])))];
 	}
 
 	collapse(text: string): string {
-		return text.replace(imagePattern, (_path, name: string) => `[${this.picture(name).label}]`);
+		return text.replace(this.imagePattern, (path) => `[${this.picture(path).label}]`);
 	}
 
 	expand(text: string): string {
