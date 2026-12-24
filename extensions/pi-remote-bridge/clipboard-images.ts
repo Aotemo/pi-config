@@ -7,6 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { KeyId } from "@earendil-works/pi-tui";
 import { ClipboardEditor, type ClipboardReferences, type Picture, temp } from "./editor.ts";
 import { showImageDialog } from "./image-dialog.ts";
+import { checkPassthrough } from "./kitty-layer.ts";
 import { ThumbnailStrip } from "./thumbnail-strip.ts";
 
 const execFileAsync = promisify(execFile);
@@ -133,8 +134,11 @@ export function registerClipboardImages(
 		lifetime.abort();
 		strip?.dispose();
 	});
-	pi.on("session_start", (_event, ctx) => {
+	pi.on("session_start", (event, ctx) => {
 		if (ctx.mode !== "tui") return;
+		if (event.reason === "startup" || event.reason === "reload") {
+			checkPassthrough(lifetime.signal, message => ctx.ui.notify(message, "warning"));
+		}
 		if (!ctx.ui.getEditorComponent()) {
 			ctx.ui.setEditorComponent((tui, theme, keys) => new ClipboardEditor(tui, theme, keys, references));
 		}

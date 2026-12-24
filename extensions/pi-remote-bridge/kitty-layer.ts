@@ -13,11 +13,28 @@ const paneFormat = [
 	"status-position", "status", "window_bigger", "pane_in_mode", "window_active", "client_tty", "session_attached",
 ].map(field => `#{${field}}`).join("|");
 
+const kittyTerminal = /^(?:xterm-)?(?:ghostty|kitty)$/;
+const disabled = process.env.PI_BRIDGE_KITTY === "0" || process.env.PI_IMAGE_PROTOCOL === "none";
+const forceKitty = process.env.PI_BRIDGE_KITTY === "1" || process.env.PI_IMAGE_PROTOCOL === "kitty";
+
+export function checkPassthrough(signal: AbortSignal, warn: (message: string) => void): void {
+	const pane = process.env.TMUX_PANE;
+	if (disabled || !process.env.TMUX || !pane || !/^%\d+$/.test(pane)) return;
+	execFile("tmux", ["display-message", "-p", "-t", pane, paneFormat],
+		{ timeout: 800, maxBuffer: 4096, encoding: "utf8", signal }, (error, output) => {
+			if (signal.aborted || error) return;
+			const [term, pass] = output.trim().split("|");
+			if (pass === "off" && (forceKitty || kittyTerminal.test(term))) {
+				warn(`tmux 透传已关闭，图片将以字符预览。开启当前窗格的高清预览：tmux set -p -t ${pane} allow-passthrough on`);
+			}
+		});
+}
+
 // Passthrough bypasses tmux's pane-relative cursor and clipping. Refuse layouts
 // where we cannot safely map cells into a single, visible outer terminal.
 function originForPane(output: string, force: boolean): Origin | undefined {
 	const [term, pass, left, top, w, h, side, status, bigger, copy, active, client, attached] = output.trim().split("|");
-	if (!force && !/^(?:xterm-)?(?:ghostty|kitty)$/.test(term)) return;
+	if (!force && !kittyTerminal.test(term)) return;
 	if ((pass !== "on" && pass !== "all") || !client || bigger !== "0" || copy !== "0" || active !== "1" || attached !== "1") return;
 	if (![left, top, w, h].every(value => /^\d+$/.test(value))) return;
 	const statusRows = side !== "top" || status === "off" ? 0 : status === "on" ? 1 : Number(status);
@@ -41,7 +58,6 @@ function clip(offset: number, span: number, cells: number, pixels: number) {
 export class KittyLayer {
 	private readonly pane = process.env.TMUX ? process.env.TMUX_PANE : undefined;
 	private readonly id = allocateImageId();
-	private readonly force = process.env.PI_BRIDGE_KITTY === "1" || process.env.PI_IMAGE_PROTOCOL === "kitty";
 	private origin?: Origin;
 	private watch?: NodeJS.Timeout;
 	private pending?: NodeJS.Immediate;
@@ -55,9 +71,9 @@ export class KittyLayer {
 	// All thumbnails share the first layer's tmux probe, but own separate image IDs.
 	constructor(private readonly tui: TUI, private readonly parent?: KittyLayer) {
 		if (parent) return;
-		if (process.env.PI_BRIDGE_KITTY === "0" || process.env.PI_IMAGE_PROTOCOL === "none") return;
+		if (disabled) return;
 		if (!process.env.TMUX) {
-			this.available = this.force || getCapabilities().images === "kitty";
+			this.available = forceKitty || getCapabilities().images === "kitty";
 			return;
 		}
 		if (!this.pane || !/^%\d+$/.test(this.pane)) return;
@@ -82,7 +98,7 @@ export class KittyLayer {
 			{ timeout: 800, maxBuffer: 4096, encoding: "utf8" }, (error, output) => {
 				this.polling = false;
 				if (this.disposed) return;
-				const next = error ? undefined : originForPane(output, this.force);
+				const next = error ? undefined : originForPane(output, forceKitty);
 				const old = this.origin;
 				if (next?.client === old?.client && next?.x === old?.x && next?.y === old?.y &&
 					next?.width === old?.width && next?.height === old?.height) return;
