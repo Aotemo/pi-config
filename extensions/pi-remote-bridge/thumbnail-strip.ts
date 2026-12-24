@@ -1,0 +1,186 @@
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { getCellDimensions, type TUI, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { Picture } from "./editor.ts";
+import { Viewport } from "./image-dialog.ts";
+import { ImageDocument } from "./image-document.ts";
+
+import { InlineGraphics, type Thumbnail } from "./inline-graphics.ts";
+
+type Tile = { path: string; width: number; height: number; lines?: string[] | null; native?: Thumbnail };
+
+// Keep only an encoded, size-limited thumbnail, never the full RGBA bitmap.
+function nativeTile(view: Viewport): Thumbnail {
+	const bounds = view.cellBounds();
+	const { width, height, revision } = view.doc;
+	const scale = Math.min(1, bounds.width * 22 / width, bounds.height * 44 / height);
+	const png = view.doc.encodePng(width * scale, height * scale);
+	return {
+		bounds,
+		image: {
+			revision, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)),
+			encodePng: () => png,
+		},
+	};
+}
+type Hit = { start: number; end: number; top: number; click: () => void };
+
+export class ThumbnailStrip {
+	private pictures: Picture[] = [];
+	private expanded?: Picture;
+	private first = 0;
+	private tiles: Tile[] = [];
+	private compact: Tile[] = [];
+	private aspect = 0;
+	private loading = false;
+	private hits: Hit[] = [];
+	private layout = "";
+	private lines?: string[];
+	private disposed = false;
+	private readonly graphics: InlineGraphics;
+
+	constructor(
+		private tui: TUI, private theme: Theme, private draft: () => Picture[], private edit: (picture: Picture) => void,
+	) {
+		this.graphics = new InlineGraphics(tui);
+	}
+
+	dispose() {
+		this.disposed = true;
+		this.graphics.clear();
+		this.pictures = [];
+		this.tiles = this.compact = [];
+		this.hits = [];
+		this.expanded = undefined;
+		this.invalidate();
+	}
+
+	invalidate() {
+		this.lines = undefined;
+	}
+
+	private show(picture?: Picture) {
+		this.expanded = picture;
+		this.invalidate();
+		this.tui.requestRender();
+	}
+
+	// Regular mode leaves mouse events to the terminal. Cycle without taking editor focus.
+	cycle() {
+		if (this.disposed) return;
+		const pictures = this.draft();
+		if (pictures.length) this.show(pictures[this.expanded ? pictures.indexOf(this.expanded) + 1 : 0]);
+	}
+
+	// Start only one decode per frame; the next render chooses the next still-visible tile.
+	private async load(tile: Tile) {
+		this.loading = true;
+		try {
+			const doc = await ImageDocument.load(tile.path);
+			if (!this.tiles.includes(tile)) return;
+			const view = new Viewport(doc);
+			view.resize(tile.width, tile.height, 0);
+			tile.lines = view.render();
+			tile.native = nativeTile(view);
+		} catch {
+			tile.lines ??= null;
+		} finally {
+			this.loading = false;
+			if (!this.disposed && this.tiles.length) {
+				this.invalidate();
+				this.tui.requestRender();
+			}
+		}
+	}
+
+	render(width: number): string[] {
+		if (this.disposed) return [];
+		const pictures = this.draft();
+		const rows = this.tui.terminal.rows;
+		const { widthPx, heightPx } = getCellDimensions();
+		const layout = `${width}:${rows}:${widthPx / heightPx}`;
+		if (this.lines && pictures === this.pictures && layout === this.layout) {
+			// The strip can move when the user types or other widgets change height.
+			this.graphics.place(this.lines, this.tiles);
+			return this.lines;
+		}
+		if (this.aspect !== widthPx / heightPx) {
+			this.aspect = widthPx / heightPx;
+			this.tiles = this.compact = [];
+		}
+		this.layout = layout;
+		this.hits = [];
+		if (pictures !== this.pictures) {
+			const previous = new Set(this.pictures);
+			const added = pictures.findLast(picture => !previous.has(picture));
+			const paths = new Set(pictures.map(picture => picture.path));
+			this.compact = this.compact.filter(tile => paths.has(tile.path));
+			if (added || (this.expanded && !pictures.includes(this.expanded))) this.expanded = undefined;
+			if (added) this.first = pictures.indexOf(added);
+			this.pictures = pictures;
+		}
+		if (!pictures.length || width < 1) {
+			this.graphics.clear();
+			this.tiles = this.compact = [];
+			this.first = 0;
+			return this.lines = [];
+		}
+
+		// Shrink cards to fit before reserving room for the page controls.
+		const capacity = this.expanded ? 1 : Math.max(1, Math.floor((width + 1) / 23));
+		const arrows = pictures.length > capacity && width >= 5 ? " < >" : "";
+		const available = width - arrows.length;
+		const count = this.expanded ? 1 : Math.min(pictures.length, Math.max(1, Math.floor((available + 1) / 23)));
+		const size = Math.min(this.expanded ? 96 : 26, Math.floor((available + 1) / count) - 1);
+		const height = Math.max(0, Math.min(this.expanded ? 22 : 7, Math.floor(rows / (this.expanded ? 2 : 4)) - 1));
+		this.first = this.expanded ? pictures.indexOf(this.expanded) : Math.min(this.first, pictures.length - count);
+		const page = pictures.slice(this.first, this.first + count);
+		// Retain at most one compact page while enlarged, never a decoded bitmap.
+		const cached = this.expanded ? this.tiles : this.compact;
+		this.tiles = page.map(({ path }) => cached.find(tile => tile.path === path && tile.width === size && tile.height === height)
+			?? { path, width: size, height });
+		if (!this.expanded) this.compact = this.tiles;
+		const pending = this.tiles.find(tile => tile.lines === undefined);
+		if (height && pending && !this.loading) void this.load(pending);
+
+		const lines = Array<string>(height + 1).fill("");
+		for (const [i, picture] of page.entries()) {
+			const tile = this.tiles[i];
+			const start = i * (size + 1);
+			const gap = i ? " " : "";
+			for (let row = 0; row < height; row++) {
+				const text = row === Math.floor(height / 2) ? tile.lines === null ? "无法预览" : "…" : "";
+				lines[row] += gap + (tile.lines?.[row] ?? this.theme.fg("dim", truncateToWidth(text, size, "", true)));
+			}
+			const edit = size >= 10 ? "编辑" : "";
+			const editStart = start + size - visibleWidth(edit);
+			const space = editStart - start;
+			const label = truncateToWidth(visibleWidth(picture.label) <= space ? picture.label : picture.label.slice(2), space, "", true);
+			lines[height] += gap + this.theme.fg("accent", label) + this.theme.underline(this.theme.fg("muted", edit));
+			if (edit) this.hits.push({ start: editStart, end: start + size, top: height, click: () => this.edit(picture) });
+			this.hits.push({ start, end: start + size, top: 0, click: () => this.show(this.expanded ? undefined : picture) });
+		}
+		if (arrows) {
+			const start = visibleWidth(lines[height]);
+			lines[height] += this.theme.fg("accent", arrows);
+			for (const direction of [-1, 1]) {
+				const x = start + (direction < 0 ? 0 : 2);
+				this.hits.push({ start: x, end: x + 2, top: height, click: () => {
+					const last = pictures.length - count;
+					if (direction < 0) this.first = this.first ? Math.max(0, this.first - count) : last;
+					else this.first = this.first < last ? Math.min(last, this.first + count) : 0;
+					this.show(this.expanded ? pictures[this.first] : undefined);
+				} });
+			}
+		}
+		this.graphics.place(lines, this.tiles);
+		return this.lines = lines;
+	}
+
+	handleMouse(event: TuiMouseEvent) {
+		if (event.button !== "left" || (event.type !== "press" && event.type !== "click")) return;
+		const hit = this.hits.find(({ start, end, top }) => event.y >= top && start <= event.x && event.x < end);
+		if (!hit) return;
+		if (event.type === "click" && (event.clickCount ?? 1) === 1) hit.click();
+		return { handled: true, render: false };
+	}
+}

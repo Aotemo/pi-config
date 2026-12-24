@@ -9,6 +9,7 @@ config="$HOME/.config"
 units="$config/systemd/user"
 mkdir -p "$config/pi-preview" "$config/pi-remote-bridge" "$units" "$config/user-tmpfiles.d"
 install -Dm700 pi-fetch-image "$HOME/.local/bin/pi-fetch-image"
+install -Dm700 pi-open-image "$HOME/.local/bin/pi-open-image"
 install -Dm700 preview.py "$HOME/.local/lib/pi-preview/preview.py"
 if [[ ! -e "$config/pi-preview/roots.txt" ]]; then
     printf '%s\n' '~/Videos' '~/Pictures' > "$config/pi-preview/roots.txt"

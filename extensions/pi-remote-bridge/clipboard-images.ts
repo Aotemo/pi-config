@@ -4,13 +4,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Component, type KeyId, visibleWidth } from "@earendil-works/pi-tui";
+import type { KeyId } from "@earendil-works/pi-tui";
 import { ClipboardEditor, type ClipboardReferences, type Picture, temp } from "./editor.ts";
+import { showImageDialog } from "./image-dialog.ts";
+import { ThumbnailStrip } from "./thumbnail-strip.ts";
 
 const execFileAsync = promisify(execFile);
 const previewScript = new URL("./preview.ps1", import.meta.url);
 const shortcut = (process.env.PI_CLIPBOARD_IMAGES_SHORTCUT?.trim() || "alt+i") as KeyId;
-type Hit = { row: number; start: number; end: number; picture: Picture };
+const cycleShortcut = (process.env.PI_CLIPBOARD_CYCLE_SHORTCUT?.trim() || "alt+j") as KeyId;
 
 export function registerClipboardImages(
 	pi: ExtensionAPI,
@@ -18,21 +20,45 @@ export function registerClipboardImages(
 	previewRemote?: (ctx: ExtensionContext, path: string, signal: AbortSignal) => Promise<void>,
 ): void {
 	const lifetime = new AbortController();
+	let strip: ThumbnailStrip | undefined;
 	let lastDraft: string | undefined;
 	let pictures: Picture[] = [];
 	let choosing = false;
+	let viewing = false;
 
 	function readDraft(ctx: ExtensionContext): Picture[] {
 		const draft = ctx.ui.getEditorText();
 		if (draft !== lastDraft) {
+			const next = references.list(draft);
+			// Keep the strip's cached frame while only the surrounding draft text changes.
+			if (lastDraft === undefined || next.length !== pictures.length || next.some((picture, i) => pictures[i] !== picture)) {
+				pictures = next;
+			}
 			lastDraft = draft;
-			pictures = references.list(draft);
 		}
 		return pictures;
 	}
 
-	async function openPreview(ctx: ExtensionContext, picture: Picture): Promise<void> {
-		if (!readDraft(ctx).includes(picture)) return;
+	async function openPreview(ctx: ExtensionContext, initial: Picture): Promise<void> {
+		const draft = readDraft(ctx);
+		if (viewing || choosing || lifetime.signal.aborted || !draft.includes(initial)) return;
+		viewing = true;
+		try {
+			const external = await showImageDialog(ctx, draft, initial, (picture, path) => {
+				const previous = picture.path;
+				references.replacePath(picture, path);
+				// Our editor expands the updated label automatically. Other editors may store raw paths.
+				const text = ctx.ui.getEditorText();
+				if (text.includes(previous)) ctx.ui.setEditorText(text.replaceAll(previous, () => path));
+				lastDraft = undefined;
+			});
+			if (external && !lifetime.signal.aborted) await openExternal(ctx, external);
+		} finally {
+			viewing = false;
+		}
+	}
+
+	async function openExternal(ctx: ExtensionContext, picture: Picture): Promise<void> {
 		const info = await lstat(picture.path).catch(() => undefined);
 		if (lifetime.signal.aborted) return;
 		if (!info?.isFile()) {
@@ -72,10 +98,17 @@ export function registerClipboardImages(
 		}
 	}
 
+	if (cycleShortcut !== shortcut) pi.registerShortcut(cycleShortcut, {
+		description: "循环放大草稿图片或恢复缩略图",
+		handler(ctx) {
+			if (ctx.mode === "tui" && !choosing && !viewing && !lifetime.signal.aborted) strip?.cycle();
+		},
+	});
+
 	pi.registerShortcut(shortcut, {
-		description: "预览当前草稿中的粘贴图片",
+		description: "编辑当前草稿中的粘贴图片",
 		async handler(ctx) {
-			if (ctx.mode !== "tui" || choosing || lifetime.signal.aborted) return;
+			if (ctx.mode !== "tui" || choosing || viewing || lifetime.signal.aborted) return;
 			const current = readDraft(ctx);
 			if (!current.length) {
 				ctx.ui.notify("当前输入框没有粘贴图片。", "info");
@@ -86,7 +119,7 @@ export function registerClipboardImages(
 			try {
 				if (current.length === 1) picture = current[0];
 				else {
-					const selected = await ctx.ui.select("选择要预览的图片", current.map(({ label }) => label), { signal: lifetime.signal });
+					const selected = await ctx.ui.select("选择要编辑的图片", current.map(({ label }) => label), { signal: lifetime.signal });
 					picture = current.find(({ label }) => label === selected);
 				}
 			} finally {
@@ -96,48 +129,18 @@ export function registerClipboardImages(
 		},
 	});
 
-	pi.on("session_shutdown", () => lifetime.abort());
+	pi.on("session_shutdown", () => {
+		lifetime.abort();
+		strip?.dispose();
+	});
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
 		if (!ctx.ui.getEditorComponent()) {
 			ctx.ui.setEditorComponent((tui, theme, keys) => new ClipboardEditor(tui, theme, keys, references));
 		}
-		ctx.ui.setWidget("pi-clipboard-images", (_tui, theme): Component => {
-			let hits: Hit[] = [];
-			return {
-				render(width) {
-					hits = [];
-					const lines: string[] = [];
-					let line = "";
-					let col = 0;
-					for (const picture of readDraft(ctx)) {
-						const cells = visibleWidth(picture.label);
-						if (cells > width) break;
-						if (col > 0 && col + 2 + cells > width) {
-							lines.push(line);
-							line = "";
-							col = 0;
-						}
-						if (col > 0) {
-							line += "  ";
-							col += 2;
-						}
-						hits.push({ row: lines.length, start: col, end: col + cells, picture });
-						line += theme.underline(theme.fg("accent", picture.label));
-						col += cells;
-					}
-					if (line) lines.push(line);
-					return lines;
-				},
-				handleMouse(event) {
-					if (event.button !== "left" || (event.type !== "press" && event.type !== "click")) return;
-					const hit = hits.find(({ row, start, end }) => row === event.y && start <= event.x && event.x < end);
-					if (!hit) return;
-					if (event.type === "click" && (event.clickCount ?? 1) === 1) void openPreview(ctx, hit.picture);
-					return { handled: true, render: false };
-				},
-				invalidate() {},
-			};
+		ctx.ui.setWidget("pi-clipboard-images", (tui, theme) => {
+			strip = new ThumbnailStrip(tui, theme, () => readDraft(ctx), picture => void openPreview(ctx, picture));
+			return strip;
 		}, { placement: "aboveEditor" });
 	});
 }

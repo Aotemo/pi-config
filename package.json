@@ -45,5 +45,8 @@
   "scripts": {
     "build": "npm run build --workspace pi-right-pane && npm run build --workspace pi-tree-files",
     "check": "tsc -p extensions/pi-remote-bridge/tsconfig.json && npm run check --workspaces --if-present && tsc -p extensions/subagent/tsconfig.json && tsc -p extensions/pi-subagent-viewer/tsconfig.json"
+  },
+  "dependencies": {
+    "@silvia-odwyer/photon-node": "0.3.4"
   }
 }

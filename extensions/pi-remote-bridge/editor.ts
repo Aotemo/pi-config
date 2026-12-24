@@ -34,6 +34,13 @@ export class ClipboardReferences {
 		return picture;
 	}
 
+	replacePath(picture: Picture, path: string): void {
+		// Move the label to the new file. A later paste of the original must stay independent.
+		this.byPath.delete(this.imagePattern.ignoreCase ? picture.path.toLowerCase() : picture.path);
+		picture.path = path;
+		this.byPath.set(this.imagePattern.ignoreCase ? path.toLowerCase() : path, picture);
+	}
+
 	list(draft: string): Picture[] {
 		return [...new Set(Array.from(this.expand(draft).matchAll(this.imagePattern), (match) => this.picture(match[0])))];
 	}
