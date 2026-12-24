@@ -19,7 +19,8 @@
       "./extensions/subagent/index.ts",
       "./extensions/pi-subagent-viewer/index.ts",
       "./extensions/pi-skins/index.ts",
-      "./extensions/pi-clipboard-images/index.ts"
+      "./extensions/pi-clipboard-images/index.ts",
+      "./extensions/pi-remote-bridge/index.ts"
     ],
     "skills": [
       "./skills",
@@ -44,6 +45,6 @@
   },
   "scripts": {
     "build": "npm run build --workspace pi-right-pane && npm run build --workspace pi-tree-files",
-    "check": "npm run check --workspaces --if-present && tsc -p extensions/subagent/tsconfig.json && tsc -p extensions/pi-subagent-viewer/tsconfig.json"
+    "check": "tsc -p extensions/pi-remote-bridge/tsconfig.json && npm run check --workspaces --if-present && tsc -p extensions/subagent/tsconfig.json && tsc -p extensions/pi-subagent-viewer/tsconfig.json"
   }
 }
