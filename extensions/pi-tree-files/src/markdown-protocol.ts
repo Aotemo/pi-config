@@ -5,9 +5,10 @@ export const STYLE_KEYS = [
 	"hr", "listBullet", "bold", "italic", "strikethrough", "underline",
 ] as const satisfies readonly (keyof MarkdownTheme)[];
 
-export type MarkdownInit = {
-	root: string;
-	path: string;
+/** Workers reopen project files, but receive already-validated text for agent artifacts. */
+export type MarkdownInput = { root: string; path: string } | { text: string };
+
+export type MarkdownInit = MarkdownInput & {
 	styles: Record<(typeof STYLE_KEYS)[number], [prefix: string, suffix: string]>;
 	heapMB: number;
 };

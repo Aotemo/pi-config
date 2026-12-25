@@ -22,9 +22,12 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 }
 
 interface ChildOptions {
+	/** Model, thinking level, tool and system prompt flags, without the session or mode flags. */
 	args: string[];
 	cwd: string;
 	prompt: string;
+	/** Continue this session file. Without it the child runs an ephemeral session. */
+	sessionFile?: string;
 	signal?: AbortSignal;
 	onEvent(event: JsonAgentSessionEvent): void;
 	onReady?(steer: SteerChild): void;
@@ -39,9 +42,10 @@ interface ChildOutcome {
 }
 
 export async function runRpcChild(options: ChildOptions): Promise<ChildOutcome> {
-	const { args, cwd, signal } = options;
+	const { args, cwd, signal, sessionFile } = options;
 	if (signal?.aborted) return { code: null, signal: null, stderr: "", aborted: true };
-	const invocation = getPiInvocation(["--mode", "rpc", "--no-session", ...args]);
+	const session = sessionFile ? ["--session", sessionFile] : ["--no-session"];
+	const invocation = getPiInvocation(["--mode", "rpc", ...session, ...args]);
 	let child: ChildProcessWithoutNullStreams;
 	try {
 		child = spawn(invocation.command, invocation.args, { cwd, stdio: ["pipe", "pipe", "pipe"] });

@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, stripTerminalSequences, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { MarkdownPreview } from "../src/markdown-preview.js";
 import { ProjectFilesPane } from "../src/pane.js";
 
 const width = 60;
@@ -29,7 +30,7 @@ async function createPreview(
 	return pane;
 }
 
-async function waitForFrame(pane: ProjectFilesPane, matches: (frame: string[]) => boolean): Promise<string[]> {
+async function waitForFrame(pane: Pick<ProjectFilesPane, "render">, matches: (frame: string[]) => boolean): Promise<string[]> {
 	for (let attempt = 0; attempt < 200; attempt++) {
 		const frame = pane.render(width);
 		if (matches(frame)) return frame;
@@ -94,4 +95,17 @@ test("formatted Markdown highlights fenced code blocks through the worker", asyn
 	// Highlighted JS should contain multiple ANSI style transitions on the same line (keyword, identifier, number).
 	const sgrMatches = codeRow.match(/\x1b\[[0-9;]*m/g) ?? [];
 	assert.ok(sgrMatches.length >= 4, `expected syntax-colored tokens in Markdown code block, got: ${JSON.stringify(codeRow)}`);
+});
+
+test("bounded artifact snapshots use the same Markdown layout and colors as project files", async (t) => {
+	initTheme("dark", false);
+	const text = "# 中文标题\n\n| Key | Value |\n| --- | --- |\n| **x** | 1 |\n\n```js\nconst x = 1;\n```\n";
+	const pane = await createPreview(t, "guide.md", text);
+	const containsCode = (rows: string[]) => rows.some((row) => stripTerminalSequences(row).includes("const x = 1;"));
+	const project = await waitForFrame(pane, containsCode);
+	const artifact = new MarkdownPreview({ text }, () => {}, (reason) => assert.fail(reason));
+	t.after(() => artifact.stop());
+	const bodyRows = height - 3;
+	const snapshot = await waitForFrame({ render: (w) => [...artifact.render(w, bodyRows)] }, containsCode);
+	assert.deepEqual(snapshot, project.slice(2, 2 + snapshot.length));
 });

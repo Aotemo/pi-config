@@ -1,25 +1,21 @@
 import { homedir } from "node:os";
 import { relative, resolve, sep } from "node:path";
-import { Worker } from "node:worker_threads";
+import { copyToClipboard, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
-	copyToClipboard, getLanguageFromPath, getMarkdownTheme, highlightCode, type Theme, type ThemeColor,
-} from "@earendil-works/pi-coding-agent";
-import {
-	type Component, Input, type KeybindingsManager, replaceControlCharacters, sliceByColumn, type TUI,
-	type TuiMouseEvent, type TuiMouseEventResult, truncateToWidth, visibleWidth,
+	type Component, Input, type KeybindingsManager, replaceControlCharacters, type TUI,
+	type TuiMouseEvent, type TuiMouseEventResult, truncateToWidth,
 } from "@earendil-works/pi-tui";
+import { MarkdownPreview } from "./markdown-preview.js";
 import {
-	type MarkdownHostMessage, type MarkdownInit, type MarkdownReply, type MarkdownRequest, STYLE_KEYS,
-} from "./markdown-protocol.js";
+	type ButtonSpan, highlightSourceLines, horizontalScrollStep, isMarkdownPath, languageForPath,
+	paintSelectedRow, type PreviewButton, previewToolbar, renderSourcePage, type SourcePage,
+} from "./preview-rendering.js";
 import { discoverRoot, type FileReference, listProjectDirectory, openProjectFile, type ProjectEntry, parseTranscriptFileLink } from "./project-files.js";
 import { NonTextFile, TextDocument } from "./text-document.js";
 
 type TreeRow = { entry: ProjectEntry; pathChain: string[]; displayName: string; depth: number };
 type Directory = { entries: ProjectEntry[]; loading: boolean; error?: string };
-type Page = { key: string; lines: readonly string[]; firstLine: number; rows: number; sliceColumn: number; highlighted: boolean };
 type PaneTui = { terminal: Pick<TUI["terminal"], "rows">; requestRender(): void };
-type MarkdownPage = Extract<MarkdownReply, { type: "page" }>;
-type Button = { label: string; run: () => void; tone?: ThemeColor };
 type Preview = {
 	path: string;
 	label: string;
@@ -36,54 +32,16 @@ type Preview = {
 	notice?: string;
 	document?: TextDocument;
 	abort: AbortController;
-	source?: Page;
+	source?: SourcePage & { key: string };
 	sourceRequest?: AbortController;
 	sourceTop: number;
 	sourceColumn: number;
-	mdWorker?: Worker;
-	mdRequest?: MarkdownRequest;
-	mdTimeout?: NodeJS.Timeout;
-	mdPage?: MarkdownPage;
-	mdTop: number;
+	markdown?: MarkdownPreview;
 };
 
-const MARKDOWN_WORKER_HEAP_MB = 160;
 const MAX_COMPACT_DEPTH = 8;
 const HIGHLIGHT_CONTEXT_LINES = 32;
 const MAX_HIGHLIGHT_OFFSET = 4096;
-// Reset foreground and text attributes without clearing row background (e.g. selectedBg on marked lines).
-const ANSI_STYLE_RESET = "\x1b[22;23;24;39m";
-const EXTRA_EXT_LANGUAGES: Record<string, string> = {
-	mts: "typescript",
-	cts: "typescript",
-	jsonc: "json",
-	svg: "xml",
-	plist: "xml",
-	diff: "diff",
-	patch: "diff",
-	ini: "ini",
-};
-
-function languageForPath(path: string): string | undefined {
-	const detected = getLanguageFromPath(path);
-	if (detected) return detected;
-	const ext = path.split(".").pop()?.toLowerCase();
-	return ext ? EXTRA_EXT_LANGUAGES[ext] : undefined;
-}
-
-function highlightSourceLines(
-	lines: readonly string[],
-	lang: string | undefined,
-): { lines: readonly string[]; highlighted: boolean } {
-	if (!lang || !lines.length) return { lines, highlighted: false };
-	try {
-		const highlighted = highlightCode(lines.join("\n"), lang);
-		if (highlighted.length === lines.length) return { lines: highlighted, highlighted: true };
-	} catch {
-		// Fall back to plain source when the global theme is unavailable.
-	}
-	return { lines, highlighted: false };
-}
 
 function formatHomePath(path: string): string {
 	const home = homedir();
@@ -97,7 +55,7 @@ function errorMessage(error: unknown): string {
 }
 
 function canCancelLoading(preview: Preview): boolean {
-	return preview.loading || (preview.mdRequest !== undefined && !preview.mdPage);
+	return preview.loading || preview.markdown?.loading === true;
 }
 
 export interface PaneHost {
@@ -124,7 +82,7 @@ export class ProjectFilesPane implements Component {
 	private readonly filterInput: Input;
 	private preview?: Preview;
 	private paintTimer?: NodeJS.Timeout;
-	private buttons = new Map<number, { from: number; to: number; run: () => void }[]>();
+	private buttons = new Map<number, ButtonSpan[]>();
 	private bodyTop = 0;
 	private bodyRows = 1;
 	private width = 36;
@@ -385,11 +343,11 @@ export class ProjectFilesPane implements Component {
 
 	private async openFile(path: string, line?: number): Promise<void> {
 		if (this.preview) this.releasePreview(this.preview);
-		const isMarkdown = /\.(?:md|markdown|mdown|mkd)$/i.test(path);
+		const isMarkdown = isMarkdownPath(path);
 		const preview: Preview = {
 			path, label: path, language: languageForPath(path), requestedLine: line,
 			mode: isMarkdown && !line ? "markdown" : "source", isMarkdown,
-			loading: true, cancelled: false, abort: new AbortController(), sourceTop: 1, sourceColumn: 0, mdTop: 0,
+			loading: true, cancelled: false, abort: new AbortController(), sourceTop: 1, sourceColumn: 0,
 		};
 		this.preview = preview;
 		this.treeActive = false;
@@ -405,7 +363,7 @@ export class ProjectFilesPane implements Component {
 			}
 			preview.size = file.size;
 			preview.language ??= languageForPath(file.realPath);
-			if (!preview.isMarkdown && /\.(?:md|markdown|mdown|mkd)$/i.test(file.realPath)) {
+			if (!preview.isMarkdown && isMarkdownPath(file.realPath)) {
 				preview.isMarkdown = true;
 				if (!line) preview.mode = "markdown";
 			}
@@ -428,7 +386,7 @@ export class ProjectFilesPane implements Component {
 				preview.unsupported = error instanceof NonTextFile;
 				if (!preview.unsupported) preview.problem = errorMessage(error);
 				preview.requestedLine = undefined;
-				this.stopMarkdown(preview);
+				preview.markdown?.stop();
 				if (preview.document) void preview.document.close().catch(() => undefined);
 				preview.document = undefined;
 			}
@@ -480,102 +438,23 @@ export class ProjectFilesPane implements Component {
 			});
 		}
 		// Keep the last complete viewport, including its line numbers, until the next read settles.
-		const page = preview.source;
-		if (!page) return [];
-		const numberWidth = String(page.firstLine + page.rows - 1).length;
-		return page.lines.slice(0, rows).map((line, index) => {
-			const number = page.firstLine + index;
-			const marker = number === preview.markedLine ? "▶" : " ";
-			const prefix = `${marker}${String(number).padStart(numberWidth)} │ `;
-			const contentWidth = Math.max(1, width - visibleWidth(prefix));
-			const sliced = sliceByColumn(line, page.sliceColumn, contentWidth, true);
-			const content = page.highlighted && sliced.includes("\x1b") ? `${sliced}${ANSI_STYLE_RESET}` : sliced;
-			return number === preview.markedLine
-				? this.paintRow(true, `${prefix}${content}`)
-				: `${this.theme.fg("dim", prefix)}${content}`;
-		});
-	}
-
-	private stopMarkdown(preview: Preview): void {
-		clearTimeout(preview.mdTimeout);
-		preview.mdTimeout = undefined;
-		preview.mdRequest = undefined;
-		const worker = preview.mdWorker;
-		preview.mdWorker = undefined;
-		if (worker) void worker.terminate().catch(() => undefined);
-	}
-
-	private markdownFailed(preview: Preview, reason: string): void {
-		this.stopMarkdown(preview);
-		preview.mode = "source";
-		preview.notice = replaceControlCharacters(reason);
-		this.repaint();
+		return preview.source ? renderSourcePage(preview.source, width, rows, this.theme, preview.markedLine) : [];
 	}
 
 	private markdownPage(preview: Preview, width: number): readonly string[] {
 		const root = this.root;
-		const request: MarkdownRequest = { width, offset: preview.mdTop, rows: this.bodyRows };
-		const current = preview.mdPage;
-		if (current?.request.width === width && current.request.rows === request.rows && current.request.offset === request.offset) {
-			return current.lines;
-		}
-		if (!preview.document || !root || preview.cancelled || preview.mdRequest) return current?.lines ?? [];
-		if (!preview.mdWorker) {
-			try {
-				const style = getMarkdownTheme();
-				const sample = "PI_TREE_FILES_STYLE_SAMPLE";
-				const styles = Object.fromEntries(STYLE_KEYS.map((key) => [key, style[key](sample).split(sample)])) as MarkdownInit["styles"];
-				const worker = new Worker(new URL("./markdown-worker.js", import.meta.url), {
-					execArgv: [],
-					workerData: { root, path: preview.path, styles, heapMB: MARKDOWN_WORKER_HEAP_MB } satisfies MarkdownInit,
-					resourceLimits: { maxOldGenerationSizeMb: MARKDOWN_WORKER_HEAP_MB, maxYoungGenerationSizeMb: 24 },
-				});
-				worker.on("message", (reply: MarkdownReply) => {
-					if (preview.mdWorker !== worker) return;
-					if (reply.type === "highlight") {
-						const results = reply.blocks.map(({ key, code, lang }) => {
-							try {
-								return { key, lines: highlightCode(code, lang) };
-							} catch {
-								return { key };
-							}
-						});
-						worker.postMessage({ type: "highlighted", results } satisfies MarkdownHostMessage);
-						return;
-					}
-					clearTimeout(preview.mdTimeout);
-					const sent = preview.mdRequest;
-					preview.mdRequest = undefined;
-					if (reply.type === "source-only") {
-						this.markdownFailed(preview, reply.reason);
-						return;
-					}
-					preview.mdPage = reply;
-					if (preview.mdTop === sent?.offset) preview.mdTop = reply.request.offset;
-					this.repaint();
-				});
-				worker.on("error", () => {
-					if (preview.mdWorker === worker) this.markdownFailed(preview, "排版失败，已切换到源码。");
-				});
-				worker.on("exit", () => {
-					if (preview.mdWorker === worker) this.markdownFailed(preview, "排版进程已退出，已切换到源码。");
-				});
-				preview.mdWorker = worker;
-			} catch {
-				this.markdownFailed(preview, "无法启动排版，已切换到源码。");
-				return [];
-			}
-		}
-		preview.mdRequest = request;
-		preview.mdWorker.postMessage({ type: "page", request } satisfies MarkdownHostMessage);
-		preview.mdTimeout = setTimeout(() => this.markdownFailed(preview, "排版超时，已切换到源码。"), 15_000);
-		return current?.lines ?? [];
+		if (!preview.document || !root) return [];
+		preview.markdown ??= new MarkdownPreview({ root, path: preview.path }, () => this.repaint(), (reason) => {
+			preview.mode = "source";
+			preview.notice = replaceControlCharacters(reason);
+		});
+		return preview.markdown.render(width, this.bodyRows, !preview.cancelled);
 	}
 
 	private toggleMarkdown(preview: Preview): void {
 		if (!preview.isMarkdown || preview.unsupported || preview.problem) return;
 		if (preview.mode === "markdown") {
-			this.stopMarkdown(preview);
+			preview.markdown?.stop();
 			preview.mode = "source";
 		} else {
 			preview.mode = "markdown";
@@ -590,18 +469,15 @@ export class ProjectFilesPane implements Component {
 		preview.loading = false;
 		preview.requestedLine = undefined;
 		preview.abort.abort();
-		this.stopMarkdown(preview);
-		if (!preview.mdPage) preview.mode = "source";
+		preview.markdown?.stop();
+		if (!preview.markdown?.hasPage) preview.mode = "source";
 		preview.notice = "加载已取消";
 		this.repaint();
 	}
 
 	private scrollPreview(preview: Preview, delta: number): void {
 		if (preview.mode === "markdown") {
-			const max = preview.mdPage ? Math.max(0, preview.mdPage.total - this.bodyRows) : 0;
-			const next = Math.max(0, Math.min(max, preview.mdTop + delta));
-			if (next === preview.mdTop) return;
-			preview.mdTop = next;
+			if (!preview.markdown?.scroll(delta, this.bodyRows)) return;
 		} else if (preview.document) {
 			const max = Math.max(preview.markedLine ?? 1, preview.document.availableLines - this.bodyRows + 1);
 			const next = Math.max(1, Math.min(max, preview.sourceTop + delta));
@@ -612,49 +488,16 @@ export class ProjectFilesPane implements Component {
 	}
 
 	private scrollHorizontally(preview: Preview, direction: number): void {
-		const next = Math.max(0, preview.sourceColumn + direction * Math.max(1, Math.floor((this.width - 12) / 2)));
+		const next = Math.max(0, preview.sourceColumn + direction * horizontalScrollStep(this.width));
 		if (next === preview.sourceColumn) return;
 		preview.sourceColumn = next;
 		this.repaint();
 	}
 
-	/** A row with an optional left title and buttons pinned to the top-right corner. */
-	private toolbar(row: number, title: string, buttons: Button[]): string {
-		const shown: { text: string; tone: ThemeColor; run: () => void }[] = [];
-		let buttonsWidth = 0;
-		for (const { label, tone, run } of buttons) {
-			const text = `[${label}]`;
-			const total = buttonsWidth === 0 ? visibleWidth(text) : buttonsWidth + 1 + visibleWidth(text);
-			if (total > this.width) break;
-			shown.push({ text, tone: tone ?? "accent", run });
-			buttonsWidth = total;
-		}
-		const titleText = truncateToWidth(title, Math.max(0, this.width - 1 - buttonsWidth));
-		const titleWidth = visibleWidth(titleText);
-		// Buttons end in the pane's last column, matching the tab bar's close label.
-		const start = Math.max(titleWidth + 1, this.width - buttonsWidth);
-		const spans: { from: number; to: number; run: () => void }[] = [];
-		let line = titleText + " ".repeat(start - titleWidth);
-		let column = start;
-		for (const [index, { text, tone, run }] of shown.entries()) {
-			if (index > 0) {
-				line += " ";
-				column += 1;
-			}
-			const cells = visibleWidth(text);
-			line += this.theme.fg(tone, text);
-			spans.push({ from: column, to: column + cells, run });
-			column += cells;
-		}
+	private toolbar(row: number, title: string, buttons: PreviewButton[]): string {
+		const { line, spans } = previewToolbar(title, buttons, this.width, this.theme);
 		this.buttons.set(row, spans);
 		return line;
-	}
-
-	/** Fill a selected row to the pane width so the highlight reads as one band. */
-	private paintRow(selected: boolean, text: string): string {
-		if (!selected) return text;
-		const line = truncateToWidth(text, this.width);
-		return this.theme.bg("selectedBg", `${line}${" ".repeat(Math.max(0, this.width - visibleWidth(line)))}`);
 	}
 
 	render(width: number): string[] {
@@ -703,7 +546,7 @@ export class ProjectFilesPane implements Component {
 						: expandable && shownExpanded && directory && !this.filterQuery && this.visibleEntries(entry.path).length === 0
 							? this.theme.fg("dim", " (空)") : "";
 				const text = ` ${guides}${this.theme.fg(symbolTone, symbol)} ${this.theme.fg(nameTone, label)}${hint}`;
-				return this.paintRow(rowIndex === this.selected, text);
+				return rowIndex === this.selected ? paintSelectedRow(text, width, this.theme) : text;
 			});
 			if (!body.length && !this.rootError) {
 				const emptyMessage = !rootDirectory || rootDirectory.loading ? " 读取中…"
@@ -720,7 +563,7 @@ export class ProjectFilesPane implements Component {
 					: this.tree.length ? `${this.selected + 1}/${this.tree.length} · 右键复制名称`
 						: rootDirectory?.loading ? "读取中…" : "没有文件");
 		} else {
-			const actions: Button[] = [
+			const actions: PreviewButton[] = [
 				{ label: "返回", run: () => this.backToTree() },
 				{ label: "刷新", run: () => void this.openFile(preview.path, preview.markedLine ?? preview.requestedLine) },
 			];
@@ -747,7 +590,7 @@ export class ProjectFilesPane implements Component {
 			footer = preview.notice
 				?? (preview.requestedLine ? `定位第 ${preview.requestedLine} 行… ${bytes.toLocaleString()} B`
 					: preview.loading ? `读取中… ${bytes.toLocaleString()} / ${size}`
-						: preview.mdRequest && !preview.mdPage ? "正在排版…" : size);
+						: preview.markdown?.loading ? "正在排版…" : size);
 		}
 		for (let i = 0; i < this.bodyRows; i++) output.push(body[i] ?? "");
 		output.push(this.theme.fg("dim", ` ${footer}`));
@@ -852,10 +695,7 @@ export class ProjectFilesPane implements Component {
 	invalidate(): void {
 		this.themeEpoch++;
 		this.filterInput.invalidate();
-		if (this.preview) {
-			this.stopMarkdown(this.preview);
-			this.preview.mdPage = undefined;
-		}
+		this.preview?.markdown?.invalidate();
 	}
 
 	private repaint(): void {
@@ -869,7 +709,7 @@ export class ProjectFilesPane implements Component {
 	private releasePreview(preview: Preview): void {
 		preview.abort.abort();
 		preview.sourceRequest?.abort();
-		this.stopMarkdown(preview);
+		preview.markdown?.stop();
 		if (preview.document) void preview.document.close().catch(() => undefined);
 	}
 

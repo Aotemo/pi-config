@@ -15,7 +15,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
 import {
 	CONFIG_DIR_NAME,
@@ -32,8 +32,10 @@ import {
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
+import { ChildCheckpoints, createBatchId, type DispatchDefaults, type SavedBatch, type SavedTask } from "./checkpoints.ts";
+import { ResumePool, SubagentMonitor } from "./monitor.ts";
 import { runRpcChild } from "./rpc-child.ts";
-import { type ChildObserver, type ChildStatus, type SubagentMode, SubagentMonitor } from "./viewer-events.ts";
+import { type ChildObserver, type ChildStatus, type SubagentMode } from "./viewer-events.ts";
 
 const MAX_PARALLEL_TASKS = 20;
 const MAX_CONCURRENCY = 20;
@@ -290,11 +292,6 @@ async function writePromptToTempFile(agentName: string, prompt: string): Promise
 
 type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
 
-interface DispatchDefaults {
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
-}
-
 interface ResolvedAgent {
 	agent?: AgentConfig;
 	available: AgentConfig[];
@@ -360,11 +357,13 @@ async function runSingleAgent(
 		);
 	}
 
-	const args: string[] = [];
-	const inheritsDispatchConfig = !agent.model;
+	const prepared = observer?.prepare(task);
+	const effectiveTask = prepared?.task ?? task;
 	const model = agent.model ?? dispatchDefaults.model;
+	const args: string[] = [];
 	if (model) args.push("--model", model);
-	if (inheritsDispatchConfig && dispatchDefaults.thinkingLevel) {
+	// Only a task that inherits the dispatching model also inherits its thinking level.
+	if (!agent.model && dispatchDefaults.thinkingLevel) {
 		args.push("--thinking", dispatchDefaults.thinkingLevel);
 	}
 	if (agent.tools && agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
@@ -374,7 +373,7 @@ async function runSingleAgent(
 	const currentResult: SingleResult = {
 		agent: agentName,
 		agentSource: agent.source,
-		task,
+		task: effectiveTask,
 		status: "running",
 		exitCode: null,
 		messages: [],
@@ -405,12 +404,14 @@ async function runSingleAgent(
 			return currentResult;
 		}
 
-		currentResult.task = observer?.prepare(task) ?? task;
 		emitUpdate();
 		const outcome = await runRpcChild({
 			args,
 			cwd: effectiveCwd,
-			prompt: `Task: ${currentResult.task}`,
+			prompt: prepared?.resume
+				? `Continue the interrupted task below. Check the current workspace state first and do not repeat finished work.\n\n${effectiveTask}`
+				: `Task: ${effectiveTask}`,
+			sessionFile: prepared?.sessionFile,
 			signal,
 			onReady: observer?.ready,
 			onEvent: (event) => {
@@ -500,9 +501,13 @@ async function dispatchBatch(
 	const run = async (index: number, job: AgentJob, task: string, update: OnUpdateCallback | undefined) => {
 		const result = await runSingleAgent(
 			defaults, job.resolved, job.agent, task, mode === "chain" ? index + 1 : undefined,
-			signal, update, details, monitor?.child(index),
+			signal, update, details, monitor?.child(index, false),
 		);
-		monitor?.finish(index, result.status, isFailedResult(result) ? getFailureSummary(result) : undefined);
+		monitor?.finish(index, {
+			status: result.status,
+			error: isFailedResult(result) ? getFailureSummary(result) : undefined,
+			output: getFinalOutput(result.messages),
+		});
 		return result;
 	};
 
@@ -606,6 +611,17 @@ const SubagentParams = Type.Object({
 });
 
 export default function (pi: ExtensionAPI) {
+	// Continue runs outlive the tool call that started them, so their pool belongs to the session.
+	let resumePool: ResumePool | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		void resumePool?.close();
+		resumePool = new ResumePool(() => ctx.isIdle(), MAX_CONCURRENCY);
+	});
+	pi.on("session_shutdown", () => {
+		void resumePool?.close();
+		resumePool = undefined;
+	});
+
 	// Tool execute results cannot set runtime error state directly, so patch it through the result hook.
 	pi.on("tool_result", (event) => {
 		if (event.toolName !== "subagent") return;
@@ -624,7 +640,7 @@ export default function (pi: ExtensionAPI) {
 		].join(" "),
 		parameters: SubagentParams,
 
-		async execute(toolCallId, params, signal, onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const agentScope: AgentScope = params.agentScope ?? "user";
 			const dispatchDefaults: DispatchDefaults = {
 				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
@@ -687,15 +703,52 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 
-			const monitor = ctx.mode === "tui" && process.env.PI_SUBAGENT_VIEWER_DISABLED !== "1"
-				? new SubagentMonitor(pi.events, toolCallId, mode, jobs.map(({ agent, task, resolved }) => ({
-					agent, task, cwd: resolved.cwd,
-				})), signal)
-				: undefined;
+			if (ctx.mode !== "tui" || process.env.PI_SUBAGENT_VIEWER_DISABLED === "1") {
+				return dispatchBatch(mode, jobs, dispatchDefaults, signal, onUpdate, details, undefined);
+			}
+			const parentSession = ctx.sessionManager.getSessionFile();
+			const record: SavedBatch = {
+				id: createBatchId(),
+				mode,
+				owner: process.pid,
+				tasks: jobs.map(({ agent, task, resolved }) => ({
+					agent,
+					task,
+					cwd: resolved.cwd,
+					definition: resolved.agent,
+					defaults: dispatchDefaults,
+					status: "pending",
+					artifacts: [],
+				})),
+			};
+			const pool = resumePool ?? new ResumePool(() => ctx.isIdle(), MAX_CONCURRENCY);
+			const resume = async (saved: SavedTask, observer: ChildObserver, childSignal: AbortSignal) => {
+				const resolvedAgent: ResolvedAgent = {
+					agent: saved.definition,
+					available: saved.definition ? [saved.definition] : [],
+					cwd: saved.cwd,
+				};
+				const result = await runSingleAgent(
+					saved.defaults, resolvedAgent, saved.agent, saved.task, undefined, childSignal, undefined, details, observer,
+				);
+				return {
+					status: result.status,
+					error: isFailedResult(result) ? getFailureSummary(result) : undefined,
+					output: getFinalOutput(result.messages),
+				};
+			};
+			const monitor = new SubagentMonitor(pi.events, record, {
+				checkpoints: parentSession ? new ChildCheckpoints(parentSession) : undefined,
+				original: { signal },
+				pool,
+				run: resume,
+				notify: (message) => ctx.ui.notify(message, "warning"),
+			});
 			try {
 				return await dispatchBatch(mode, jobs, dispatchDefaults, signal, onUpdate, details, monitor);
 			} finally {
-				monitor?.close();
+				// Keeps the pool open: /agents continue starts after this call returns.
+				monitor.closeOriginal();
 			}
 		},
 
@@ -706,7 +759,9 @@ export default function (pi: ExtensionAPI) {
 					theme.fg("toolTitle", theme.bold("subagent ")) +
 					theme.fg("accent", `chain (${args.chain.length} steps)`) +
 					theme.fg("muted", ` [${scope}]`);
-				for (const [i, step] of args.chain.slice(0, 3).entries()) {
+				for (let i = 0; i < Math.min(args.chain.length, 3); i++) {
+					const step = args.chain[i];
+					if (!step) continue;
 					// Clean up {previous} placeholder for display
 					const cleanTask = step.task.replace(/\{previous\}/g, "").trim();
 					const preview = cleanTask.length > 40 ? `${cleanTask.slice(0, 40)}...` : cleanTask;
@@ -744,8 +799,7 @@ export default function (pi: ExtensionAPI) {
 
 		renderResult(result, { expanded }, theme, _context) {
 			const details = result.details as SubagentDetails | undefined;
-			const r = details?.results[0];
-			if (!details || !r) {
+			if (!details || details.results.length === 0) {
 				const text = result.content[0];
 				return new Text(text?.type === "text" ? text.text : "(no output)", 0, 0);
 			}
@@ -777,6 +831,8 @@ export default function (pi: ExtensionAPI) {
 			};
 
 			if (details.mode === "single" && details.results.length === 1) {
+				const r = details.results[0];
+				if (!r) return new Text("(no output)", 0, 0);
 				const isError = isFailedResult(r);
 				const isRunning = r.status === "pending" || r.status === "running";
 				const icon = resultIcon(r);

@@ -1,13 +1,9 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { Markdown, type MarkdownTheme, replaceControlCharacters, setCapabilities } from "@earendil-works/pi-tui";
-import {
-	type MarkdownHighlightBlock,
-	type MarkdownHostMessage,
-	type MarkdownInit,
-	type MarkdownReply,
-	type MarkdownRequest,
-} from "./markdown-protocol.js";
-import { openProjectFile } from "./project-files.js";
+import type {
+	MarkdownHighlightBlock, MarkdownHostMessage, MarkdownInit, MarkdownReply, MarkdownRequest,
+} from "./markdown-protocol.ts";
+import { openProjectFile } from "./project-files.ts";
 
 const MAX_HIGHLIGHT_BLOCK_CHARS = 32 * 1024;
 const MAX_HIGHLIGHT_TOTAL_CHARS = 128 * 1024;
@@ -22,7 +18,8 @@ const highlightCache = new Map<string, string[]>();
 const pendingHighlights = new Map<string, MarkdownHighlightBlock>();
 let highlightBudgetUsed = 0;
 
-async function load(): Promise<Markdown> {
+async function readMarkdown(): Promise<string> {
+	if ("text" in options) return options.text;
 	const { handle, size } = await openProjectFile(options.root, options.path);
 	try {
 		// Format only when there is headroom for the parser and the width-dependent layout.
@@ -38,40 +35,43 @@ async function load(): Promise<Markdown> {
 		}
 		const bytes = buffer.subarray(0, position);
 		if (bytes.includes(0) || bytes.subarray(0, 5).toString() === "%PDF-") throw new Error("不是 UTF‑8 文本。");
-		const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-		const style = (key: keyof MarkdownInit["styles"]) => {
-			const [prefix, suffix] = options.styles[key];
-			return (part: string) => prefix + part + suffix;
-		};
-		const codeBlockStyle = style("codeBlock");
-		const styles: MarkdownTheme = {
-			heading: style("heading"), link: style("link"), linkUrl: style("linkUrl"), code: style("code"),
-			codeBlock: codeBlockStyle, codeBlockBorder: style("codeBlockBorder"), quote: style("quote"),
-			quoteBorder: style("quoteBorder"), hr: style("hr"), listBullet: style("listBullet"), bold: style("bold"),
-			italic: style("italic"), strikethrough: style("strikethrough"), underline: style("underline"),
-			highlightCode: (code, lang) => {
-				const fallback = () => code.split("\n").map(codeBlockStyle);
-				const trimmed = lang?.trim();
-				if (!trimmed) return fallback();
-				const key = `${trimmed}\0${code}`;
-				const cached = highlightCache.get(key);
-				if (cached) return cached;
-				const defaultLines = fallback();
-				highlightCache.set(key, defaultLines);
-				if (code.length <= MAX_HIGHLIGHT_BLOCK_CHARS && highlightBudgetUsed + code.length <= MAX_HIGHLIGHT_TOTAL_CHARS) {
-					highlightBudgetUsed += code.length;
-					pendingHighlights.set(key, { key, code, lang: trimmed });
-				}
-				return defaultLines;
-			},
-		};
-		const safeText = text.split("\n")
-			.map((line) => replaceControlCharacters(line.replace(/\r$/, "").replace(/\t/g, "   ")))
-			.join("\n");
-		return new Markdown(safeText, 0, 0, styles, undefined, { renderLatex: false });
+		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 	} finally {
 		await handle.close();
 	}
+}
+
+async function load(): Promise<Markdown> {
+	const text = await readMarkdown();
+	const style = (key: keyof MarkdownInit["styles"]) => {
+		const [prefix, suffix] = options.styles[key];
+		return (part: string) => prefix + part + suffix;
+	};
+	const codeBlockStyle = style("codeBlock");
+	const styles: MarkdownTheme = {
+		heading: style("heading"), link: style("link"), linkUrl: style("linkUrl"), code: style("code"),
+		codeBlock: codeBlockStyle, codeBlockBorder: style("codeBlockBorder"), quote: style("quote"),
+		quoteBorder: style("quoteBorder"), hr: style("hr"), listBullet: style("listBullet"), bold: style("bold"),
+		italic: style("italic"), strikethrough: style("strikethrough"), underline: style("underline"),
+		highlightCode: (code, lang) => {
+			const trimmed = lang?.trim();
+			if (!trimmed) return code.split("\n").map(codeBlockStyle);
+			const key = `${trimmed}\0${code}`;
+			const cached = highlightCache.get(key);
+			if (cached) return cached;
+			const defaultLines = code.split("\n").map(codeBlockStyle);
+			highlightCache.set(key, defaultLines);
+			if (code.length <= MAX_HIGHLIGHT_BLOCK_CHARS && highlightBudgetUsed + code.length <= MAX_HIGHLIGHT_TOTAL_CHARS) {
+				highlightBudgetUsed += code.length;
+				pendingHighlights.set(key, { key, code, lang: trimmed });
+			}
+			return defaultLines;
+		},
+	};
+	const safeText = text.split("\n")
+		.map((line) => replaceControlCharacters(line.replace(/\r$/, "").replace(/\t/g, "   ")))
+		.join("\n");
+	return new Markdown(safeText, 0, 0, styles, undefined, { renderLatex: false });
 }
 
 let markdown: Promise<Markdown> | undefined;
