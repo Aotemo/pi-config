@@ -36,4 +36,38 @@ if [[ ! -e "$agent_dir/pi-skins.json" && ! -L "$agent_dir/pi-skins.json" ]]; the
   cp "$repo_dir/config/pi-skins.json" "$agent_dir/pi-skins.json"
 fi
 
+node - "$repo_dir/config/qwen-token-plan-individual-cn.json" "$agent_dir/models.json" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+const [sourcePath, targetPath] = process.argv.slice(2);
+const source = JSON.parse(fs.readFileSync(sourcePath, "utf8"));
+const raw = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, "utf8") : undefined;
+const target = raw === undefined ? {} : JSON.parse(raw);
+let changed = raw === undefined;
+
+target.providers ??= {};
+for (const [providerId, providerConfig] of Object.entries(source.providers ?? {})) {
+  const targetProvider = (target.providers[providerId] ??= {});
+  targetProvider.models ??= [];
+  const modelKeys = new Set(targetProvider.models.map((model) => `${model.type ?? "chat"}:${model.id}`));
+  for (const model of providerConfig.models ?? []) {
+    const key = `${model.type ?? "chat"}:${model.id}`;
+    if (modelKeys.has(key)) continue;
+    targetProvider.models.push(model);
+    modelKeys.add(key);
+    changed = true;
+  }
+  for (const [key, value] of Object.entries(providerConfig)) {
+    if (key === "models" || targetProvider[key] !== undefined) continue;
+    targetProvider[key] = value;
+    changed = true;
+  }
+}
+
+if (changed) {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.writeFileSync(targetPath, `${JSON.stringify(target, null, 2)}\n`);
+}
+NODE
+
 printf 'Pi plugins and skills are ready. Restart Pi or run /reload.\n'
